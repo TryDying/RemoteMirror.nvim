@@ -430,9 +430,7 @@ function M.setup(opts)
         cleaned[#cleaned + 1] = v
       end
     end
-    if #cleaned > 0 then
-      sync.ignore = cleaned
-    end
+    sync.set_ignore(cleaned)
   end
 
   if type(opts.use_gitignore) == "boolean" then

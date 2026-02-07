@@ -12,14 +12,54 @@ local M = {
 
   -- Ignore rules for project sync (pull_project)
   -- NOTE: these are rsync exclude patterns (glob-like).
-  ignore = {
+  required_ignore = {
     ".git/",
     ".root/",
     ".opencode/",
     ".sisyphus/",
   },
+  ignore = {},
   use_gitignore = true,
 }
+
+local function list_copy(xs)
+  local out = {}
+  for i = 1, #xs do
+    out[i] = xs[i]
+  end
+  return out
+end
+
+function M.set_ignore(extra)
+  local combined = {}
+  local seen = {}
+
+  local function add(pat)
+    if type(pat) ~= "string" then
+      return
+    end
+    if pat == "" then
+      return
+    end
+    if pat == ".gitignore" then
+      return
+    end
+    if seen[pat] then
+      return
+    end
+    seen[pat] = true
+    combined[#combined + 1] = pat
+  end
+
+  for _, pat in ipairs(M.required_ignore or {}) do
+    add(pat)
+  end
+  for _, pat in ipairs(extra or {}) do
+    add(pat)
+  end
+
+  M.ignore = combined
+end
 
 local function ensure_parent(local_file)
   local parent = vim.fn.fnamemodify(local_file, ":h")
@@ -82,6 +122,9 @@ local function build_project_sync_filters()
 
   return args
 end
+
+-- initialize ignore list with required patterns
+M.ignore = list_copy(M.required_ignore)
 
 local function flush_pushes(session)
   for local_file, _ in pairs(M.pending_push) do

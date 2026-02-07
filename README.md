@@ -27,7 +27,10 @@ require("remote_mirror").setup({
   -- enable_legacy_commands = true,
 
   -- Ignore rules for project sync (rsync exclude patterns)
-  -- ignore = { ".git/", ".root/", ".opencode/", ".sisyphus/" },
+  -- These required ignores are ALWAYS applied:
+  --   .git/  .root/  .opencode/  .sisyphus/
+  -- `ignore` adds more patterns on top (union).
+  -- ignore = { "build/" },
   -- use_gitignore = true,
 
   -- ssh_args defaults to key-based auth and a short timeout:
