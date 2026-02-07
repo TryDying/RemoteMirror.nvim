@@ -1,0 +1,54 @@
+# remote_mirror
+
+`remote_mirror` is a minimal Neovim plugin for editing remote files through a local mirror backed by `rsync` over `ssh`.
+
+## Features
+
+- Mirror root under: `stdpath('cache') .. '/remote-mirror/<target_id>/rootfs'`
+- Session state under: `stdpath('data') .. '/remote-mirror'`
+- Pseudo-root mapping:
+  - Remote `/home/u/p/a.lua`
+  - Local `<rootfs>/home/u/p/a.lua`
+- Pull on demand via `:RemoteMirrorEdit` (or `:RemoteEdit` alias)
+- Auto-push on `BufWritePost` with debounce and serialized rsync execution
+- Optional URI input: `rssh://host//abs/path`
+
+## Install
+
+Place this repository in your `runtimepath` (or install with your plugin manager).
+
+Then call setup:
+
+```lua
+require("remote_mirror").setup({
+  debounce_ms = 400,
+})
+```
+
+## Commands
+
+- `:RemoteMirrorConnect {host} {remote_root} [target_id]`
+- `:RemoteMirrorEdit {/abs/path | rel/path | rssh://host//abs/path}`
+- `:RemoteMirrorStatus`
+- `:RemoteMirrorExec {remote shell command}`
+
+Compatibility aliases are also provided:
+
+- `:RemoteConnect`, `:RemoteEdit`, `:RemoteStatus`, `:RemoteExec`
+
+## Example
+
+```vim
+:RemoteMirrorConnect devbox /home/u/project
+:RemoteMirrorEdit lua/main.lua
+" Or: :RemoteMirrorEdit /home/u/project/lua/main.lua
+```
+
+After saving the buffer, the file is pushed back to `devbox` automatically.
+
+## Notes
+
+- `rsync` is invoked with argument vectors (no local shell) and `--protect-args`.
+- For push, remote parent directories are created using:
+  - `--rsync-path=mkdir -p '<escaped-dir>' && rsync`
+- Remote paths with NUL or newline are rejected.

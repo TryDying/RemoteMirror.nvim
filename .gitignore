@@ -1,0 +1,49 @@
+# vim: ft=gitignore
+
+# Build artifacts
+build*
+*/build
+build/
+
+# Editor / IDE
+.vim/
+.root/
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Tooling config / caches
+.ccls
+.clangd
+.cache
+.clang-format
+.vimspector.json
+.vim-bookmarks
+compile_commands.json
+.clinerules/
+.opencode/
+.sisyphus/
+
+# OS junk
+.DS_Store
+
+# Compiler outputs
+*.out
+*.o
+*.so
+*.a
+*.dot
+*.tasks
+*.vimrc
+
+# Env
+.env
+.venv
+.envrc
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+.pyenv
