@@ -9,6 +9,16 @@ local M = {
   running = false,
   debounce_ms = 400,
   timer = nil,
+
+  -- Ignore rules for project sync (pull_project)
+  -- NOTE: these are rsync exclude patterns (glob-like).
+  ignore = {
+    ".git/",
+    ".root/",
+    ".opencode/",
+    ".sisyphus/",
+  },
+  use_gitignore = true,
 }
 
 local function ensure_parent(local_file)
@@ -53,6 +63,26 @@ local function run_rsync(args, cb)
   end)
 end
 
+local function build_project_sync_filters()
+  local args = {}
+
+  -- Ensure .gitignore itself is always synced.
+  args[#args + 1] = "--filter=+ .gitignore"
+
+  -- Merge gitignore rules when present (rsync will look for .gitignore while scanning).
+  if M.use_gitignore then
+    args[#args + 1] = "--filter=:- .gitignore"
+  end
+
+  for _, pat in ipairs(M.ignore or {}) do
+    if type(pat) == "string" and pat ~= "" and pat ~= ".gitignore" then
+      args[#args + 1] = "--exclude=" .. pat
+    end
+  end
+
+  return args
+end
+
 local function flush_pushes(session)
   for local_file, _ in pairs(M.pending_push) do
     M.pending_push[local_file] = nil
@@ -76,6 +106,34 @@ function M.pull_file(session, remote_abs, local_file, cb)
     session.host .. ":" .. remote_abs,
     local_file,
   }
+  run_rsync(args, cb)
+end
+
+function M.pull_project(session, cb)
+  if not session or not session.remote_root or not session.project_root then
+    if cb then
+      cb({ code = 1, stdout = "", stderr = "missing session.remote_root/session.project_root" })
+    end
+    return
+  end
+
+  vim.fn.mkdir(session.project_root, "p")
+
+  local args = {
+    "--protect-args",
+    "-a",
+  }
+
+  local filters = build_project_sync_filters()
+  for i = 1, #filters do
+    args[#args + 1] = filters[i]
+  end
+
+  local src = session.host .. ":" .. session.remote_root .. "/"
+  local dst = session.project_root .. "/"
+  args[#args + 1] = src
+  args[#args + 1] = dst
+
   run_rsync(args, cb)
 end
 

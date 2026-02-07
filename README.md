@@ -9,7 +9,8 @@
 - Pseudo-root mapping:
   - Remote `/home/u/p/a.lua`
   - Local `<rootfs>/home/u/p/a.lua`
-- Pull on demand via `:RemoteMirrorEdit` (or `:RemoteEdit` alias)
+- Sync entire project on `:RemoteMirrorConnect` via rsync
+- Open a remote file via `:RemoteMirrorEdit` (after project sync it should be local already; fallback pull still exists)
 - Auto-push on `BufWritePost` with debounce and serialized rsync execution
 - Optional URI input: `rssh://host//abs/path`
 
@@ -22,6 +23,13 @@ Then call setup:
 ```lua
 require("remote_mirror").setup({
   debounce_ms = 400,
+  -- By default we DO NOT expose legacy aliases (:RemoteConnect/:RemoteEdit/...)
+  -- enable_legacy_commands = true,
+
+  -- Ignore rules for project sync (rsync exclude patterns)
+  -- ignore = { ".git/", ".root/", ".opencode/", ".sisyphus/" },
+  -- use_gitignore = true,
+
   -- ssh_args defaults to key-based auth and a short timeout:
   -- { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5" }
   -- ssh_args = { "-o", "BatchMode=yes", "-o", "ConnectTimeout=10" },
@@ -35,9 +43,7 @@ require("remote_mirror").setup({
 - `:RemoteMirrorStatus`
 - `:RemoteMirrorExec {remote shell command}`
 
-Compatibility aliases are also provided:
-
-- `:RemoteConnect`, `:RemoteEdit`, `:RemoteStatus`, `:RemoteExec`
+Legacy aliases (`:RemoteConnect`, `:RemoteEdit`, `:RemoteStatus`, `:RemoteExec`) are kept for backwards compatibility but disabled by default.
 
 ## Example
 

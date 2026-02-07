@@ -6,6 +6,10 @@ local sync = require("remote_mirror.sync")
 local M = {
   _setup_done = false,
   ssh_args = { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5" },
+
+  -- Backwards compatible command aliases (RemoteConnect/RemoteEdit/...) are kept
+  -- but not exposed by default to avoid user confusion.
+  enable_legacy_commands = false,
 }
 
 local function build_ssh_args(...)
@@ -197,19 +201,29 @@ function M.connect(host, remote_root, target_id)
     vim.fn.mkdir(session.project_root, "p")
     vim.cmd("cd " .. vim.fn.fnameescape(session.project_root))
 
-    if open_after then
-      notify("connected (remote_root is file; using parent dir as project root)")
-      open_remote(session, open_after)
-    else
-      notify(
-        "connected to "
-          .. session.host
-          .. " (target "
-          .. session.target_id
-          .. "). Use :RemoteMirrorEdit to pull/open files on-demand.",
-        vim.log.levels.INFO
-      )
-    end
+    sync.pull_project(session, function(sync_result)
+      if sync_result.code ~= 0 then
+        local details = ""
+        if sync_result.stdout and sync_result.stdout ~= "" then
+          details = details .. "\nstdout:\n" .. sync_result.stdout
+        end
+        if sync_result.stderr and sync_result.stderr ~= "" then
+          details = details .. "\nstderr:\n" .. sync_result.stderr
+        end
+        notify("project sync failed" .. details, vim.log.levels.ERROR)
+        return
+      end
+
+      if open_after then
+        notify("connected (remote_root is file; using parent dir as project root)")
+        open_remote(session, open_after)
+      else
+        notify(
+          "connected to " .. session.host .. " (target " .. session.target_id .. "). project synced.",
+          vim.log.levels.INFO
+        )
+      end
+    end)
   end)
 end
 
@@ -334,7 +348,7 @@ local function setup_autocmds()
   })
 end
 
-  local function create_commands()
+local function create_commands()
   vim.api.nvim_create_user_command("RemoteMirrorConnect", function(opts)
     M.connect(opts.fargs[1], opts.fargs[2], opts.fargs[3])
   end, {
@@ -364,21 +378,23 @@ end
     desc = "Run a remote command over ssh",
   })
 
-  vim.api.nvim_create_user_command("RemoteConnect", function(opts)
-    M.connect(opts.fargs[1], opts.fargs[2], opts.fargs[3])
-  end, { nargs = "+", desc = "Alias of RemoteMirrorConnect" })
+  if M.enable_legacy_commands then
+    vim.api.nvim_create_user_command("RemoteConnect", function(opts)
+      M.connect(opts.fargs[1], opts.fargs[2], opts.fargs[3])
+    end, { nargs = "+", desc = "Alias of RemoteMirrorConnect" })
 
-  vim.api.nvim_create_user_command("RemoteEdit", function(opts)
-    M.edit(opts.args)
-  end, { nargs = 1, complete = "file", desc = "Alias of RemoteMirrorEdit" })
+    vim.api.nvim_create_user_command("RemoteEdit", function(opts)
+      M.edit(opts.args)
+    end, { nargs = 1, complete = "file", desc = "Alias of RemoteMirrorEdit" })
 
-  vim.api.nvim_create_user_command("RemoteStatus", function()
-    M.status()
-  end, { nargs = 0, desc = "Alias of RemoteMirrorStatus" })
+    vim.api.nvim_create_user_command("RemoteStatus", function()
+      M.status()
+    end, { nargs = 0, desc = "Alias of RemoteMirrorStatus" })
 
-  vim.api.nvim_create_user_command("RemoteExec", function(opts)
-    M.exec(opts.args)
-  end, { nargs = "+", desc = "Alias of RemoteMirrorExec" })
+    vim.api.nvim_create_user_command("RemoteExec", function(opts)
+      M.exec(opts.args)
+    end, { nargs = "+", desc = "Alias of RemoteMirrorExec" })
+  end
 end
 
 function M.setup(opts)
@@ -401,6 +417,26 @@ function M.setup(opts)
     if #cleaned > 0 then
       M.ssh_args = cleaned
     end
+  end
+
+  if type(opts.enable_legacy_commands) == "boolean" then
+    M.enable_legacy_commands = opts.enable_legacy_commands
+  end
+
+  if type(opts.ignore) == "table" then
+    local cleaned = {}
+    for _, v in ipairs(opts.ignore) do
+      if type(v) == "string" and v ~= "" then
+        cleaned[#cleaned + 1] = v
+      end
+    end
+    if #cleaned > 0 then
+      sync.ignore = cleaned
+    end
+  end
+
+  if type(opts.use_gitignore) == "boolean" then
+    sync.use_gitignore = opts.use_gitignore
   end
 
   create_commands()
