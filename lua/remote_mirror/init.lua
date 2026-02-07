@@ -5,7 +5,20 @@ local sync = require("remote_mirror.sync")
 
 local M = {
   _setup_done = false,
+  ssh_args = { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5" },
 }
+
+local function build_ssh_args(...)
+  local args = {}
+  for _, v in ipairs(M.ssh_args or {}) do
+    args[#args + 1] = v
+  end
+  local extra = { ... }
+  for i = 1, #extra do
+    args[#args + 1] = extra[i]
+  end
+  return args
+end
 
 local function notify(msg, level)
   vim.notify("remote_mirror: " .. msg, level or vim.log.levels.INFO)
@@ -110,20 +123,94 @@ function M.connect(host, remote_root, target_id)
     return
   end
 
-  local normalized_root, root_err = path.normalize_remote_root(remote_root)
-  if not normalized_root then
-    notify("invalid remote_root: " .. tostring(root_err), vim.log.levels.ERROR)
+  local quoted_input, quote_err = path.posix_single_quote(remote_root)
+  if not quoted_input then
+    notify("invalid remote_root: " .. tostring(quote_err), vim.log.levels.ERROR)
     return
   end
 
-  local session = state.build_session(host, target_id)
-  session.remote_root = normalized_root
-  session.project_root = path.remote_to_local(session.rootfs, normalized_root)
+  local script = table.concat({
+    "root=" .. quoted_input,
+    "root=${root%/}; if test -z \"$root\"; then root=/; fi",
+    "command -v rsync >/dev/null 2>&1",
+    "command -v tar >/dev/null 2>&1",
+    "if test -d \"$root\"; then echo DIR; exit 0; fi",
+    "if test -f \"$root\"; then echo FILE; exit 0; fi",
+    "echo MISSING",
+    "echo \"root: $root\"",
+    "echo \"user: $(id -un 2>/dev/null || whoami)\"",
+    "parent=${root%/*}; if test -z \"$parent\"; then parent=/; fi",
+    "echo \"parent: $parent\"",
+    "ls -ld \"$parent\" 2>&1 || true",
+    "ls -ld \"$root\" 2>&1 || true",
+    "exit 3",
+  }, "; ")
 
-  state.set_current(session)
-  vim.fn.mkdir(session.project_root, "p")
-  vim.cmd("cd " .. vim.fn.fnameescape(session.project_root))
-  notify("connected to " .. session.host .. " (target " .. session.target_id .. ")")
+  runner.run("ssh", build_ssh_args(host, "sh", "-lc", script), {}, function(result)
+    if result.code ~= 0 then
+      local details = ""
+      if result.stdout and result.stdout ~= "" then
+        details = details .. "\nstdout:\n" .. result.stdout
+      end
+      if result.stderr and result.stderr ~= "" then
+        details = details .. "\nstderr:\n" .. result.stderr
+      end
+
+      if result.stdout and result.stdout:match("MISSING") then
+        notify(
+          "connect failed: remote_root does not exist on remote (expected a directory). If you meant to open a file, use :RemoteMirrorEdit ..." .. details,
+          vim.log.levels.ERROR
+        )
+        return
+      end
+
+      notify(
+        "connect failed (exit " .. tostring(result.code) .. "): cannot validate ssh/rsync/tar/remote_root" .. details,
+        vim.log.levels.ERROR
+      )
+      return
+    end
+
+    local kind = (result.stdout or ""):gsub("%s+$", "")
+    local open_after = nil
+
+    local chosen_root = remote_root
+    if kind == "FILE" then
+      open_after = remote_root
+      chosen_root = vim.fn.fnamemodify(remote_root, ":h")
+      if chosen_root == "." or chosen_root == "" then
+        chosen_root = "/"
+      end
+    end
+
+    local normalized_root, root_err = path.normalize_remote_root(chosen_root)
+    if not normalized_root then
+      notify("invalid remote_root: " .. tostring(root_err), vim.log.levels.ERROR)
+      return
+    end
+
+    local session = state.build_session(host, target_id)
+    session.remote_root = normalized_root
+    session.project_root = path.remote_to_local(session.rootfs, normalized_root)
+
+    state.set_current(session)
+    vim.fn.mkdir(session.project_root, "p")
+    vim.cmd("cd " .. vim.fn.fnameescape(session.project_root))
+
+    if open_after then
+      notify("connected (remote_root is file; using parent dir as project root)")
+      open_remote(session, open_after)
+    else
+      notify(
+        "connected to "
+          .. session.host
+          .. " (target "
+          .. session.target_id
+          .. "). Use :RemoteMirrorEdit to pull/open files on-demand.",
+        vim.log.levels.INFO
+      )
+    end
+  end)
 end
 
 function M.edit(arg)
@@ -178,7 +265,7 @@ function M.exec(cmdline)
   end
 
   local script = "cd " .. quoted_root .. " && " .. cmdline
-  runner.run("ssh", { session.host, "sh", "-lc", script }, {}, function(result)
+  runner.run("ssh", build_ssh_args(session.host, "sh", "-lc", script), {}, function(result)
     if result.code ~= 0 then
       notify("exec failed\n" .. (result.stderr or ""), vim.log.levels.ERROR)
       return
@@ -302,6 +389,18 @@ function M.setup(opts)
 
   if type(opts.debounce_ms) == "number" and opts.debounce_ms > 0 then
     sync.debounce_ms = opts.debounce_ms
+  end
+
+  if type(opts.ssh_args) == "table" then
+    local cleaned = {}
+    for _, v in ipairs(opts.ssh_args) do
+      if type(v) == "string" and v ~= "" then
+        cleaned[#cleaned + 1] = v
+      end
+    end
+    if #cleaned > 0 then
+      M.ssh_args = cleaned
+    end
   end
 
   create_commands()

@@ -22,12 +22,15 @@ Then call setup:
 ```lua
 require("remote_mirror").setup({
   debounce_ms = 400,
+  -- ssh_args defaults to key-based auth and a short timeout:
+  -- { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5" }
+  -- ssh_args = { "-o", "BatchMode=yes", "-o", "ConnectTimeout=10" },
 })
 ```
 
 ## Commands
 
-- `:RemoteMirrorConnect {host} {remote_root} [target_id]`
+- `:RemoteMirrorConnect {host} {remote_root} [target_id]` (remote_root should be a directory; if you pass a file path, it will connect to its parent dir and open that file)
 - `:RemoteMirrorEdit {/abs/path | rel/path | rssh://host//abs/path}`
 - `:RemoteMirrorStatus`
 - `:RemoteMirrorExec {remote shell command}`
@@ -48,6 +51,8 @@ After saving the buffer, the file is pushed back to `devbox` automatically.
 
 ## Notes
 
+- `:RemoteMirrorConnect` validates connectivity by running `ssh` and checking that `rsync`, `tar`, and `remote_root` exist on the remote.
+- The default `ssh_args` uses `BatchMode=yes` (no interactive password prompts). Set up SSH keys or override `ssh_args`.
 - `rsync` is invoked with argument vectors (no local shell) and `--protect-args`.
 - For push, remote parent directories are created using:
   - `--rsync-path=mkdir -p '<escaped-dir>' && rsync`
