@@ -33,10 +33,47 @@ require("remote_mirror").setup({
   -- ignore = { "build/" },
   -- use_gitignore = true,
 
+  -- Pull behavior
+  -- pull_mode = "full",      -- "full" | "lazy"
+  -- lazy_pull_mode = "dir",  -- "dir" | "file" (used when pull_mode="lazy")
+
+  -- Lazy mode UX
+  -- When enabled (default), remote_mirror will build a placeholder tree on connect
+  -- so file explorers can show the full project structure without pulling contents.
+  -- lazy_index = true,
+
+  -- Bidirectional sync
+  -- When true, pushes do not overwrite newer remote files.
+  -- bidirectional = true,
+
+  -- Optional periodic pull (off by default)
+  -- auto_pull = false,
+  -- auto_pull_interval_ms = 5000,
+
+  -- Skip transferring files larger than this (human readable)
+  -- max_file_size = "50m",   -- e.g. "2k", "1m", "10g", "off"
+
   -- ssh_args defaults to key-based auth and a short timeout:
   -- { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5" }
   -- ssh_args = { "-o", "BatchMode=yes", "-o", "ConnectTimeout=10" },
 })
+```
+
+### Vimscript globals (g:RMC_*)
+
+All of the options above can also be configured via `vim.g` variables set before `setup()`.
+Globals have lower precedence than `setup({ ... })` options.
+
+```vim
+let g:RMC_IgnoreFiles = ["build/"]
+let g:RMC_UseGitignore = 1
+let g:RMC_MaxFileSize = "50m"      " case-insensitive, supports k/m/g/t
+let g:RMC_PullMode = "lazy"        " full|lazy
+let g:RMC_LazyPullMode = "dir"     " dir|file
+let g:RMC_LazyIndex = 1            " build placeholder tree on connect (lazy mode)
+let g:RMC_Bidirectional = 1
+let g:RMC_AutoPull = 0
+let g:RMC_AutoPullIntervalMs = 5000
 ```
 
 ## Commands
@@ -45,6 +82,10 @@ require("remote_mirror").setup({
 - `:RemoteMirrorEdit {/abs/path | rel/path | rssh://host//abs/path}`
 - `:RemoteMirrorStatus`
 - `:RemoteMirrorExec {remote shell command}`
+- `:RemoteMirrorPull` (pull entire project)
+- `:RemoteMirrorPullDir {/abs/dir|rel/dir}` (pull a directory subtree)
+- `:RemoteMirrorIndex` (index remote tree; creates placeholder files/dirs in local mirror)
+- `:RemoteMirrorBrowse` (browse remote files; uses telescope.nvim if available)
 
 Legacy aliases (`:RemoteConnect`, `:RemoteEdit`, `:RemoteStatus`, `:RemoteExec`) are kept for backwards compatibility but disabled by default.
 

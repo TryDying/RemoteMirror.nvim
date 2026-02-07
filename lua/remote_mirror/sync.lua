@@ -1,5 +1,6 @@
 local path = require("remote_mirror.path")
 local runner = require("remote_mirror.runner")
+local util = require("remote_mirror.util")
 
 local uv = vim.uv or vim.loop
 
@@ -20,6 +21,13 @@ local M = {
   },
   ignore = {},
   use_gitignore = true,
+
+  -- Maximum file size to transfer (bytes). 0/nil means disabled.
+  -- Default: 50m
+  max_file_size_bytes = 50 * 1024 * 1024,
+
+  -- When enabled, pushes use --update (do not overwrite newer remote files).
+  push_use_update = false,
 }
 
 local function list_copy(xs)
@@ -103,7 +111,37 @@ local function run_rsync(args, cb)
   end)
 end
 
-local function build_project_sync_filters()
+-- Forward declaration to allow helpers to reference it.
+local build_project_sync_filters
+
+local function add_max_size(args)
+  local v = M.max_file_size_bytes
+  if type(v) == "string" then
+    local bytes = util.parse_human_size(v)
+    v = bytes
+  end
+  if type(v) ~= "number" or v <= 0 then
+    return
+  end
+  args[#args + 1] = "--max-size=" .. tostring(math.floor(v))
+end
+
+local function add_pull_filters(args, opts)
+  local filters = build_project_sync_filters()
+  for i = 1, #filters do
+    args[#args + 1] = filters[i]
+  end
+
+  if opts and type(opts.exclude) == "table" then
+    for _, pat in ipairs(opts.exclude) do
+      if type(pat) == "string" and pat ~= "" then
+        args[#args + 1] = "--exclude=" .. pat
+      end
+    end
+  end
+end
+
+build_project_sync_filters = function()
   local args = {}
 
   -- Ensure .gitignore itself is always synced.
@@ -146,13 +184,20 @@ function M.pull_file(session, remote_abs, local_file, cb)
   local args = {
     "--protect-args",
     "-a",
-    session.host .. ":" .. remote_abs,
-    local_file,
   }
+
+  add_max_size(args)
+
+  args[#args + 1] = session.host .. ":" .. remote_abs
+  args[#args + 1] = local_file
   run_rsync(args, cb)
 end
 
-function M.pull_project(session, cb)
+function M.pull_project(session, opts, cb)
+  if type(opts) == "function" and cb == nil then
+    cb = opts
+    opts = nil
+  end
   if not session or not session.remote_root or not session.project_root then
     if cb then
       cb({ code = 1, stdout = "", stderr = "missing session.remote_root/session.project_root" })
@@ -167,13 +212,41 @@ function M.pull_project(session, cb)
     "-a",
   }
 
-  local filters = build_project_sync_filters()
-  for i = 1, #filters do
-    args[#args + 1] = filters[i]
-  end
+  add_max_size(args)
+  add_pull_filters(args, opts)
 
   local src = session.host .. ":" .. session.remote_root .. "/"
   local dst = session.project_root .. "/"
+  args[#args + 1] = src
+  args[#args + 1] = dst
+
+  run_rsync(args, cb)
+end
+
+function M.pull_dir(session, remote_dir_abs, local_dir, opts, cb)
+  if type(opts) == "function" and cb == nil then
+    cb = opts
+    opts = nil
+  end
+  if not session or not session.host or not remote_dir_abs or remote_dir_abs == "" or not local_dir or local_dir == "" then
+    if cb then
+      cb({ code = 1, stdout = "", stderr = "missing session/remote_dir_abs/local_dir" })
+    end
+    return
+  end
+
+  vim.fn.mkdir(local_dir, "p")
+
+  local args = {
+    "--protect-args",
+    "-a",
+  }
+
+  add_max_size(args)
+  add_pull_filters(args, opts)
+
+  local src = session.host .. ":" .. remote_dir_abs .. "/"
+  local dst = local_dir .. "/"
   args[#args + 1] = src
   args[#args + 1] = dst
 
@@ -193,10 +266,17 @@ function M.push_file(session, remote_abs, local_file, cb)
   local args = {
     "--protect-args",
     "-a",
-    "--rsync-path=mkdir -p " .. quoted_dir .. " && rsync",
-    local_file,
-    session.host .. ":" .. remote_abs,
   }
+
+  add_max_size(args)
+
+  if M.push_use_update then
+    args[#args + 1] = "--update"
+  end
+
+  args[#args + 1] = "--rsync-path=mkdir -p " .. quoted_dir .. " && rsync"
+  args[#args + 1] = local_file
+  args[#args + 1] = session.host .. ":" .. remote_abs
 
   run_rsync(args, cb)
 end
@@ -213,6 +293,57 @@ function M.enqueue_push(session, local_file)
     M.timer:stop()
     flush_pushes(session)
   end))
+end
+
+local function split_lines(s)
+  local out = {}
+  if not s or s == "" then
+    return out
+  end
+  for line in s:gmatch("[^\r\n]+") do
+    if line ~= "" then
+      out[#out + 1] = line
+    end
+  end
+  return out
+end
+
+-- List files/dirs that would be pulled by project sync without transferring.
+-- Returns rsync stdout lines in `result.paths` (paths are relative to remote_root).
+function M.list_project(session, opts, cb)
+  if type(opts) == "function" and cb == nil then
+    cb = opts
+    opts = nil
+  end
+  if not session or not session.remote_root or not session.project_root then
+    if cb then
+      cb({ code = 1, stdout = "", stderr = "missing session.remote_root/session.project_root", paths = {} })
+    end
+    return
+  end
+
+  vim.fn.mkdir(session.project_root, "p")
+
+  local args = {
+    "--protect-args",
+    "-a",
+    "-n",
+    "--no-motd",
+    "--out-format=%n",
+  }
+
+  add_max_size(args)
+  add_pull_filters(args, opts)
+
+  args[#args + 1] = session.host .. ":" .. session.remote_root .. "/"
+  args[#args + 1] = session.project_root .. "/"
+
+  run_rsync(args, function(result)
+    result.paths = split_lines(result.stdout)
+    if cb then
+      cb(result)
+    end
+  end)
 end
 
 return M
