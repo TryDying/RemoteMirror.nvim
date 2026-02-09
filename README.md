@@ -53,6 +53,16 @@ require("remote_mirror").setup({
   -- Skip transferring files larger than this (human readable)
   -- max_file_size = "50m",   -- e.g. "2k", "1m", "10g", "off"
 
+  -- Rsync tuning
+  -- rsync_compress = false,        -- adds: -z
+  -- rsync_bwlimit = nil,           -- adds: --bwlimit=<rate> (number or string)
+  -- rsync_resume = false,          -- adds: --partial/--partial-dir/--delay-updates (pull+push)
+
+  -- Progress UI for long-running pull operations.
+  -- When enabled, remote_mirror streams rsync stderr and uses `--info=progress2`.
+  -- A small spinner is shown until the first progress update arrives.
+  -- progress_ui = true,
+
   -- ssh_args defaults to key-based auth and a short timeout:
   -- { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5" }
   -- ssh_args = { "-o", "BatchMode=yes", "-o", "ConnectTimeout=10" },
@@ -74,6 +84,10 @@ let g:RMC_LazyIndex = 1            " build placeholder tree on connect (lazy mod
 let g:RMC_Bidirectional = 1
 let g:RMC_AutoPull = 0
 let g:RMC_AutoPullIntervalMs = 5000
+let g:RMC_RsyncCompress = 0
+let g:RMC_RsyncBwlimit = "5m"       " or a number (KB/s)
+let g:RMC_RsyncResume = 0
+let g:RMC_ProgressUI = 1
 ```
 
 ## Commands
@@ -86,6 +100,7 @@ let g:RMC_AutoPullIntervalMs = 5000
 - `:RemoteMirrorPullDir {/abs/dir|rel/dir}` (pull a directory subtree)
 - `:RemoteMirrorIndex` (index remote tree; creates placeholder files/dirs in local mirror)
 - `:RemoteMirrorBrowse` (browse remote files; uses telescope.nvim if available)
+- `:RemoteMirrorDiff [/abs/path|rel/path]` (diff local mirror vs remote content)
 
 Legacy aliases (`:RemoteConnect`, `:RemoteEdit`, `:RemoteStatus`, `:RemoteExec`) are kept for backwards compatibility but disabled by default.
 
@@ -106,4 +121,6 @@ After saving the buffer, the file is pushed back to `devbox` automatically.
 - `rsync` is invoked with argument vectors (no local shell) and `--protect-args`.
 - For push, remote parent directories are created using:
   - `--rsync-path=mkdir -p '<escaped-dir>' && rsync`
+  - When `rsync_resume=true`, remote partial dirs are also created:
+    - `--rsync-path=mkdir -p '<escaped-dir>' '<escaped-dir>/.rsync-partial' && rsync`
 - Remote paths with NUL or newline are rejected.

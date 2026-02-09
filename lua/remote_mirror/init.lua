@@ -90,6 +90,22 @@ local function merge_global_opts(opts)
     merged.auto_pull_interval_ms = g.RMC_AutoPullIntervalMs
   end
 
+  local rsync_compress = util.to_bool(g.RMC_RsyncCompress)
+  if rsync_compress ~= nil then
+    merged.rsync_compress = rsync_compress
+  end
+  if g.RMC_RsyncBwlimit ~= nil then
+    merged.rsync_bwlimit = g.RMC_RsyncBwlimit
+  end
+  local rsync_resume = util.to_bool(g.RMC_RsyncResume)
+  if rsync_resume ~= nil then
+    merged.rsync_resume = rsync_resume
+  end
+  local progress_ui = util.to_bool(g.RMC_ProgressUI)
+  if progress_ui ~= nil then
+    merged.progress_ui = progress_ui
+  end
+
   -- existing knobs also configurable by globals
   if type(g.RMC_DebounceMs) == "number" then
     merged.debounce_ms = g.RMC_DebounceMs
@@ -328,6 +344,28 @@ local function status_lines(session)
     "State: " .. state.state_dir(),
   }
 
+  local s = sync.status and sync.status() or nil
+  if type(s) == "table" then
+    local extra = {
+      "Sync: running=" .. tostring(s.running)
+        .. ", queue="
+        .. tostring(s.queue_len)
+        .. ", pending_push="
+        .. tostring(s.pending_push)
+        .. ", op="
+        .. tostring(s.current_op or "(none)"),
+    }
+    if type(s.running_for_ms) == "number" then
+      extra[#extra + 1] = "Sync: running_for_ms=" .. tostring(s.running_for_ms)
+    end
+    if s.last_op ~= nil then
+      extra[#extra + 1] = "Sync: last_op=" .. tostring(s.last_op) .. ", code=" .. tostring(s.last_op_code)
+    end
+    for i = 1, #extra do
+      lines[#lines + 1] = extra[i]
+    end
+  end
+
   local bufnr = vim.api.nvim_get_current_buf()
   local local_name = vim.api.nvim_buf_get_name(bufnr)
   if local_name ~= "" then
@@ -535,6 +573,94 @@ function M.exec(cmdline)
     end
     local out = result.stdout ~= "" and result.stdout or "(no output)"
     notify(out)
+  end)
+end
+
+local function split_lines_keep_empty(s)
+  if s == nil then
+    return {}
+  end
+  if s == "" then
+    return { "" }
+  end
+  local out = vim.split(s, "\n", { plain = true })
+  -- vim.system() and jobstart() may or may not include a trailing newline.
+  -- Keep a single trailing empty line if present, but avoid duplicates.
+  if #out > 1 and out[#out] == "" and out[#out - 1] == "" then
+    while #out > 1 and out[#out] == "" and out[#out - 1] == "" do
+      table.remove(out, #out)
+    end
+  end
+  return out
+end
+
+function M.diff(arg)
+  local session = ensure_session()
+  if not session then
+    return
+  end
+
+  local remote_abs = nil
+  if arg and arg ~= "" then
+    local parsed, err = parse_remote_target(arg, session)
+    if not parsed then
+      notify(err, vim.log.levels.ERROR)
+      return
+    end
+    remote_abs = parsed.remote_abs
+  else
+    remote_abs = vim.b.remote_mirror_remote_abs
+    if type(remote_abs) ~= "string" or remote_abs == "" then
+      local local_name = vim.api.nvim_buf_get_name(0)
+      if local_name ~= "" then
+        remote_abs = path.local_to_remote(session.rootfs, local_name)
+      end
+    end
+  end
+
+  if type(remote_abs) ~= "string" or remote_abs == "" then
+    notify("usage: :RemoteMirrorDiff {/abs/path|rel/path} (or run inside a remote_mirror buffer)", vim.log.levels.ERROR)
+    return
+  end
+
+  local quoted_abs, err = path.posix_single_quote(remote_abs)
+  if not quoted_abs then
+    notify(err, vim.log.levels.ERROR)
+    return
+  end
+
+  local script = "cat " .. quoted_abs
+  runner.run("ssh", build_ssh_args(session.host, "sh", "-lc", script), {}, function(result)
+    if result.code ~= 0 then
+      notify("diff failed\n" .. (result.stderr or ""), vim.log.levels.ERROR)
+      return
+    end
+
+    local local_buf = vim.api.nvim_get_current_buf()
+    local local_ft = vim.bo[local_buf].filetype
+
+    local remote_buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[remote_buf].buftype = "nofile"
+    vim.bo[remote_buf].bufhidden = "wipe"
+    vim.bo[remote_buf].swapfile = false
+    vim.bo[remote_buf].modifiable = true
+    vim.bo[remote_buf].filetype = local_ft
+    vim.api.nvim_buf_set_name(remote_buf, "remote://" .. session.host .. remote_abs)
+    vim.api.nvim_buf_set_lines(remote_buf, 0, -1, false, split_lines_keep_empty(result.stdout or ""))
+    vim.bo[remote_buf].modifiable = false
+    vim.bo[remote_buf].readonly = true
+
+    vim.schedule(function()
+      local local_win = vim.api.nvim_get_current_win()
+      vim.cmd("vsplit")
+      local remote_win = vim.api.nvim_get_current_win()
+      vim.api.nvim_win_set_buf(remote_win, remote_buf)
+
+      vim.api.nvim_set_current_win(local_win)
+      pcall(vim.cmd, "diffthis")
+      vim.api.nvim_set_current_win(remote_win)
+      pcall(vim.cmd, "diffthis")
+    end)
   end)
 end
 
@@ -879,6 +1005,14 @@ local function create_commands()
     desc = "Browse remote project files (telescope if available)",
   })
 
+  vim.api.nvim_create_user_command("RemoteMirrorDiff", function(opts)
+    M.diff(opts.args)
+  end, {
+    nargs = "?",
+    complete = "file",
+    desc = "Diff local mirror against remote file content",
+  })
+
   if M.enable_legacy_commands then
     vim.api.nvim_create_user_command("RemoteConnect", function(opts)
       M.connect(opts.fargs[1], opts.fargs[2], opts.fargs[3])
@@ -973,6 +1107,22 @@ function M.setup(opts)
     else
       sync.max_file_size_bytes = bytes
     end
+  end
+
+  local rsync_compress = util.to_bool(opts.rsync_compress)
+  if rsync_compress ~= nil then
+    sync.rsync_compress = rsync_compress
+  end
+  if opts.rsync_bwlimit ~= nil then
+    sync.rsync_bwlimit = opts.rsync_bwlimit
+  end
+  local rsync_resume = util.to_bool(opts.rsync_resume)
+  if rsync_resume ~= nil then
+    sync.rsync_resume = rsync_resume
+  end
+  local progress_ui = util.to_bool(opts.progress_ui)
+  if progress_ui ~= nil then
+    sync.progress_ui = progress_ui
   end
 
   sync.push_use_update = M.bidirectional
